@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Loco de Nachoz — Live Order Tracker</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #1a120b; color: #fff8ee; margin: 0; padding: 16px; text-align: center; }
+  h1 { color: #ffb703; margin-bottom: 4px; font-size: 1.6rem; }
+  .sub { color: #d6ccc2; font-size: 0.9rem; margin-bottom: 20px; }
+  .card { background: #2b1e14; border-radius: 14px; padding: 16px; margin-bottom: 16px; border: 1px solid #4a3525; }
+  .track-row { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
+  input { width: 100px; padding: 12px; font-size: 1.2rem; border-radius: 10px; border: none; text-align: center; font-weight: bold; }
+  button { background: #fb8500; color: #1a120b; border: none; padding: 12px 18px; font-size: 1rem; font-weight: 800; border-radius: 10px; cursor: pointer; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .col { background: #2b1e14; border-radius: 14px; padding: 14px; min-height: 180px; }
+  .ready-title { color: #4ade80; font-weight: 800; margin-bottom: 10px; }
+  .prep-title { color: #facc15; font-weight: 800; margin-bottom: 10px; }
+  .badge { display: inline-block; font-size: 1.4rem; font-weight: 900; padding: 8px 14px; border-radius: 10px; margin: 5px; }
+  .badge.ready { background: #166534; color: #bbf7d0; border: 2px solid #4ade80; }
+  .badge.prep { background: #713f12; color: #fef08a; }
+  .badge.mine { outline: 3px solid #fff8ee; outline-offset: 2px; }
+  .empty { color: #8c7b6b; font-size: 0.9rem; }
+  #conn { margin-top: 14px; font-size: 0.8rem; color: #8c7b6b; }
+  #conn.off { color: #f87171; }
+  .back { display: inline-block; margin-top: 18px; color: #ffb703; font-size: 0.9rem; }
+  #alertBanner { display: none; position: fixed; inset: 0; background: #15803d; z-index: 99; flex-direction: column; justify-content: center; align-items: center; padding: 24px; }
+  #alertBanner h2 { font-size: 2.5rem; margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<h1>🌮 LOCO DE NACHOZ</h1>
+<div class="sub">Live Order Status • UTeM Hari Keusahawanan</div>
+
+<div class="card">
+  <div>Enter your receipt number for a sound alert:</div>
+  <div class="track-row">
+    <input type="number" id="myNum" placeholder="e.g. 12" min="1" max="999" inputmode="numeric" />
+    <button id="trackBtn">Notify Me</button>
+  </div>
+  <div id="trackStatus" style="margin-top:10px; font-size:0.9rem; color:#ffb703;" aria-live="polite"></div>
+</div>
+
+<div class="grid">
+  <div class="col">
+    <div class="ready-title">✅ NOW READY</div>
+    <div id="readyList"></div>
+  </div>
+  <div class="col">
+    <div class="prep-title">🔥 PREPARING</div>
+    <div id="prepList"></div>
+  </div>
+</div>
+
+<div id="conn">Connecting…</div>
+<a class="back" href="index.html">← Back to Loco de Nachoz</a>
+
+<div id="alertBanner" role="alertdialog" aria-labelledby="alertTitle">
+  <h2 id="alertTitle">🎉 ORDER #<span id="alertNum"></span> IS READY!</h2>
+  <p style="font-size:1.2rem;">Please collect your nachos &amp; drink at the pickup counter.</p>
+  <button id="gotIt" style="background:#fff; margin-top:16px;">Got It</button>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-app.js";
+  import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-database.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyAqWkedqSwPtmmoCGg_VHTSsPdOzJjjbo",
+    authDomain: "loco-de-nachoz.firebaseapp.com",
+    databaseURL: "https://loco-de-nachoz-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "loco-de-nachoz",
+    storageBucket: "loco-de-nachoz.firebasestorage.app",
+    messagingSenderId: "466392820596",
+    appId: "1:466392820596:web:768dc43bca58a674fd1a21",
+    measurementId: "G-2871LJ827Q"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  let watchedNumber = localStorage.getItem("lnz-watch");
+  let alreadyAlerted = localStorage.getItem("lnz-alerted") === watchedNumber && watchedNumber !== null;
+  let latestOrders = {};
+  let audioCtx = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function playChime() {
+    if (!audioCtx) return;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(587.33, t);
+    osc.frequency.setValueAtTime(880, t + 0.18);
+    gain.gain.setValueAtTime(0.4, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.7);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(t + 0.7);
+  }
+
+  function showTracking() {
+    if (watchedNumber) {
+      $("myNum").value = watchedNumber;
+      $("trackStatus").textContent = `Tracking Order #${watchedNumber} — keep this tab open!`;
+    }
+  }
+
+  $("trackBtn").addEventListener("click", () => {
+    const val = String(parseInt($("myNum").value, 10) || "");
+    if (!val) return;
+    watchedNumber = val;
+    alreadyAlerted = false;
+    localStorage.setItem("lnz-watch", val);
+    localStorage.removeItem("lnz-alerted");
+
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    } catch (e) {}
+
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission();
+    }
+    showTracking();
+    render(latestOrders);
+  });
+
+  $("gotIt").addEventListener("click", () => { $("alertBanner").style.display = "none"; });
+
+  function badge(num, cls) {
+    const span = document.createElement("span");
+    span.className = `badge ${cls}` + (String(num) === watchedNumber ? " mine" : "");
+    span.textContent = `#${num}`;
+    return span;
+  }
+
+  function render(ordersObj) {
+    const readyDiv = $("readyList");
+    const prepDiv = $("prepList");
+    readyDiv.replaceChildren();
+    prepDiv.replaceChildren();
+
+    const entries = Object.entries(ordersObj || {})
+      .filter(([, status]) => Boolean(status))
+      .map(([key, status]) => [key.replace(/^o_/, ""), status])
+      .sort((a, b) => Number(a[0]) - Number(b[0]));
+
+    for (const [num, status] of entries) {
+      if (status === "ready") {
+        readyDiv.appendChild(badge(num, "ready"));
+        if (watchedNumber === String(num) && !alreadyAlerted) {
+          alreadyAlerted = true;
+          localStorage.setItem("lnz-alerted", watchedNumber);
+          $("alertNum").textContent = num;
+          $("alertBanner").style.display = "flex";
+          playChime();
+          if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
+          if ("Notification" in window && Notification.permission === "granted") {
+            try {
+              new Notification(`Order #${num} is Ready!`, { body: "Collect your Loco de Nachoz order at the booth." });
+            } catch (e) {}
+          }
+        }
+      } else if (status === "preparing") {
+        prepDiv.appendChild(badge(num, "prep"));
+      }
+    }
+    if (!readyDiv.children.length) readyDiv.innerHTML = '<div class="empty">Nothing yet</div>';
+    if (!prepDiv.children.length) prepDiv.innerHTML = '<div class="empty">No orders cooking</div>';
+  }
+
+  onValue(ref(db, ".info/connected"), (snap) => {
+    const conn = $("conn");
+    if (snap.val() === true) {
+      conn.className = "";
+      conn.textContent = "Live • connected";
+    } else {
+      conn.className = "off";
+      conn.textContent = "Reconnecting…";
+    }
+  });
+
+  onValue(ref(db, "queue/orders"), (snap) => {
+    latestOrders = snap.val() || {};
+    render(latestOrders);
+  });
+
+  showTracking();
+</script>
+</body>
+</html>
