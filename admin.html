@@ -103,10 +103,26 @@
     for (const item of MENU) {
       const qty = draft[item.name] || 0;
       if (qty > 0) {
-        parts.push(`${qty}× ${item.name}`); total += qty * item.price; count += qty; } } return { parts, summary: parts.join(", "), total, count }; }  function renderPad() { const grid = $("menuGrid"); grid.replaceChildren(); for (const item of MENU) { const qty = draft[item.name] \vert{}\vert{} 0; const btn = document.createElement("button"); btn.type = "button"; btn.className = `menu-btn${qty ? " active" : ""}`;
+        parts.push(`${qty}× ${item.name}`);
+        total += qty * item.price;
+        count += qty;
+      }
+    }
+    return { parts, summary: parts.join(", "), total, count };
+  }
+
+  function renderPad() {
+    const grid = $("menuGrid");
+    grid.replaceChildren();
+    for (const item of MENU) {
+      const qty = draft[item.name] || 0;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `menu-btn${qty ? " active" : ""}`;
       btn.innerHTML = `
         <span>${item.name}</span>
-        <span class="price">RM ${item.price.toFixed(2)}</span>${qty ? `<span class="badge">×${qty}</span>` : ""}`;
+        <span class="price">RM ${item.price.toFixed(2)}</span>
+        ${qty ? `<span class="badge">×${qty}</span>` : ""}`;
       btn.addEventListener("click", () => {
         draft[item.name] = (draft[item.name] || 0) + 1;
         renderPad();
@@ -126,86 +142,54 @@
       $("draftSummary").textContent = "Tap items to build order";
       $("clearDraftBtn").hidden = true;
       $("newOrderBtn").disabled = true;
-      $("newOrderBtn").textContent = `Tap items above (#${nextOrderNum})`; } }  $("clearDraftBtn").addEventListener("click", () => { draft = {}; renderPad(); });  $("login").addEventListener("submit", async (e) => { e.preventDefault(); $("loginMsg").textContent = ""; $("loginBtn").disabled = true; try { await signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value); } catch (err) { $("loginMsg").textContent = err.code \vert{}\vert{} "Invalid email or password."; } $("loginBtn").disabled = false; });  $("logoutBtn").addEventListener("click", () => signOut(auth));  function render(ordersObj) { const list = $("orderList"); list.replaceChildren(); const entries = Object.entries(ordersObj \vert{}\vert{} {}) .filter(([, val]) => Boolean(val)) .map(([key, val]) => { const data = typeof val === "string" ? { status: val, summary: "" } : val; return [key.replace(/^o_/, ""), data]; }) .sort((a, b) => Number(a[0]) - Number(b[0]));  if (!entries.length) { list.innerHTML = '<div class="empty">No active orders</div>'; } for (const [num, data] of entries) { const row = document.createElement("div"); row.className = `item ${data.status}`;
+      $("newOrderBtn").textContent = `Tap items above (#${nextOrderNum})`;
+    }
+  }
+
+  $("clearDraftBtn").addEventListener("click", () => {
+    draft = {};
+    renderPad();
+  });
+
+  $("login").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("loginMsg").textContent = "";
+    $("loginBtn").disabled = true;
+    try {
+      await signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value);
+    } catch (err) {
+      $("loginMsg").textContent = err.code || "Invalid email or password.";
+    }
+    $("loginBtn").disabled = false;
+  });
+
+  $("logoutBtn").addEventListener("click", () => signOut(auth));
+
+  function render(ordersObj) {
+    const list = $("orderList");
+    list.replaceChildren();
+    const entries = Object.entries(ordersObj || {})
+      .filter(([, val]) => Boolean(val))
+      .map(([key, val]) => {
+        const data = typeof val === "string" ? { status: val, summary: "" } : val;
+        return [key.replace(/^o_/, ""), data];
+      })
+      .sort((a, b) => Number(a[0]) - Number(b[0]));
+
+    if (!entries.length) {
+      list.innerHTML = '<div class="empty">No active orders</div>';
+    }
+    for (const [num, data] of entries) {
+      const row = document.createElement("div");
+      row.className = `item ${data.status}`;
       row.innerHTML = `
         <div>
-          <strong>Order #${num}</strong>${data.summary ? `<div class="order-items">${data.summary}</div>` : ""}
+          <strong>Order #${num}</strong>
+          ${data.summary ? `<div class="order-items">${data.summary}</div>` : ""}
           <small>${data.status.toUpperCase()}</small>
         </div>
         <div class="acts">
           ${data.status === "preparing"
             ? `<button class="ready-btn" data-act="ready" data-num="${num}">Mark Ready</button>`
             : `<button class="undo-btn" data-act="undo" data-num="${num}" title="Back to preparing">↩</button>
-               <button class="done-btn" data-act="done" data-num="${num}">Picked Up</button>`}
-        </div>`;
-      list.appendChild(row);
-    }
-    $("conn").textContent = `Live • ${entries.length} on board`;
-  }
-
-  async function act(fn, btn) {
-    $("err").textContent = "";
-    if (btn) btn.disabled = true;
-    try {
-      await fn();
-    } catch (e) {
-      $("err").textContent = e.message || "Update failed.";
-    }
-    if (btn) btn.disabled = false;
-  }
-
-  $("orderList").addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-act]");
-    if (!btn) return;
-    const num = btn.dataset.num;
-    if (btn.dataset.act === "ready")
-      act(() => update(ref(db, `queue/orders/o_${num}`), { status: "ready" }), btn); else if (btn.dataset.act === "undo") act(() => update(ref(db, `queue/orders/o_${num}`), { status: "preparing" }), btn);
-    else if (btn.dataset.act === "done")
-      act(() => remove(ref(db, `queue/orders/o_${num}`)), btn); });  $("newOrderBtn").addEventListener("click", async (e) => { const { summary, count } = getDraftDetails(); if (!count) return; const itemsSnapshot = { ...draft }; const btn = e.currentTarget; let ok = false;  await act(async () => { await runTransaction(ref(db, "queue"), (current) => { const state = current \vert{}\vert{} { lastNum: 0, orders: {} }; const next = (state.lastNum \vert{}\vert{} 0) + 1; if (!state.orders \vert{}\vert{} Array.isArray(state.orders)) state.orders = {}; state.orders[`o_${next}`] = {
-          status: "preparing",
-          items: itemsSnapshot,
-          summary
-        };
-        state.lastNum = next;
-        return state;
-      });
-      ok = true;
-    }, btn);
-
-    if (ok) {
-      draft = {};
-      renderPad();
-    }
-  });
-
-  $("resetBtn").addEventListener("click", () => {
-    if (!confirm("Remove every order from the board and restart numbering at #1?")) return;
-    act(() => set(ref(db, "queue"), { lastNum: 0, orders: null }), $("resetBtn"));
-  });
-
-  renderPad();
-
-  let unsubQueue = null;
-  onAuthStateChanged(auth, (user) => {
-    if (user) {
-      $("login").hidden = true;
-      $("app").hidden = false;
-      if (!unsubQueue) {
-        unsubQueue = onValue(ref(db, "queue"), (snap) => {
-          const val = snap.val() || { lastNum: 0, orders: {} };
-          nextOrderNum = (val.lastNum || 0) + 1;
-          renderPad();
-          render(val.orders || {});
-        }, (err) => {
-          $("err").textContent = err.message;
-        });
-      }
-    } else {
-      if (unsubQueue) { unsubQueue(); unsubQueue = null; }
-      $("app").hidden = true;
-      $("login").hidden = false;
-    }
-  });
-</script>
-</body>
-</html>
+               <button class="done-
