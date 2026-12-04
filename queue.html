@@ -13,10 +13,12 @@
   input { width: 100px; padding: 12px; font-size: 1.2rem; border-radius: 10px; border: none; text-align: center; font-weight: bold; }
   button { background: #fb8500; color: #1a120b; border: none; padding: 12px 18px; font-size: 1rem; font-weight: 800; border-radius: 10px; cursor: pointer; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .col { background: #2b1e14; border-radius: 14px; padding: 14px; min-height: 180px; }
+  .col { background: #2b1e14; border-radius: 14px; padding: 12px; min-height: 180px; }
   .ready-title { color: #4ade80; font-weight: 800; margin-bottom: 10px; }
   .prep-title { color: #facc15; font-weight: 800; margin-bottom: 10px; }
-  .badge { display: inline-block; font-size: 1.4rem; font-weight: 900; padding: 8px 14px; border-radius: 10px; margin: 5px; }
+  .badge { display: flex; flex-direction: column; align-items: center; padding: 10px 8px; border-radius: 10px; margin-bottom: 8px; }
+  .badge .num { font-size: 1.45rem; font-weight: 900; line-height: 1.1; }
+  .badge .items { font-size: 0.78rem; font-weight: 600; margin-top: 4px; opacity: 0.92; line-height: 1.25; }
   .badge.ready { background: #166534; color: #bbf7d0; border: 2px solid #4ade80; }
   .badge.prep { background: #713f12; color: #fef08a; }
   .badge.mine { outline: 3px solid #fff8ee; outline-offset: 2px; }
@@ -25,7 +27,8 @@
   #conn.off { color: #f87171; }
   .back { display: inline-block; margin-top: 18px; color: #ffb703; font-size: 0.9rem; }
   #alertBanner { display: none; position: fixed; inset: 0; background: #15803d; z-index: 99; flex-direction: column; justify-content: center; align-items: center; padding: 24px; }
-  #alertBanner h2 { font-size: 2.5rem; margin: 0 0 12px; }
+  #alertBanner h2 { font-size: 2.4rem; margin: 0 0 10px; }
+  #alertItems { font-size: 1.35rem; font-weight: 800; color: #fef08a; margin-bottom: 8px; max-width: 360px; }
 </style>
 </head>
 <body>
@@ -57,7 +60,8 @@
 
 <div id="alertBanner" role="alertdialog" aria-labelledby="alertTitle">
   <h2 id="alertTitle">🎉 ORDER #<span id="alertNum"></span> IS READY!</h2>
-  <p style="font-size:1.2rem;">Please collect your nachos &amp; drink at the pickup counter.</p>
+  <div id="alertItems"></div>
+  <p style="font-size:1.1rem; margin-top:4px;">Please collect your order at the pickup counter.</p>
   <button id="gotIt" style="background:#fff; margin-top:16px;">Got It</button>
 </div>
 
@@ -76,6 +80,7 @@
     measurementId: "G-2871LJ827Q"
   };
 
+  const DEFAULT_TITLE = "Loco de Nachoz — Live Order Tracker";
   const app = initializeApp(firebaseConfig);
   const db = getDatabase(app);
 
@@ -85,6 +90,12 @@
   let audioCtx = null;
 
   const $ = (id) => document.getElementById(id);
+
+  async function keepScreenAwake() {
+    try {
+      if ("wakeLock" in navigator) await navigator.wakeLock.request("screen");
+    } catch (e) {}
+  }
 
   function playChime() {
     if (!audioCtx) return;
@@ -102,10 +113,32 @@
     osc.stop(t + 0.7);
   }
 
-  function showTracking() {
-    if (watchedNumber) {
-      $("myNum").value = watchedNumber;
-      $("trackStatus").textContent = `Tracking Order #${watchedNumber} — keep this tab open!`;
+  function showTracking(orderData) {
+    if (!watchedNumber) {
+      document.title = DEFAULT_TITLE;
+      return;
+    }
+    $("myNum").value = watchedNumber;
+
+    if (!orderData) {
+      if (alreadyAlerted) {
+        $("trackStatus").textContent = `Order #${watchedNumber} picked up — thank you!`;
+      } else {
+        $("trackStatus").textContent = `Tracking Order #${watchedNumber} — keep this tab open!`;
+      }
+      document.title = DEFAULT_TITLE;
+      return;
+    }
+
+    const itemLabel = orderData.summary ? ` (${orderData.summary})` : "";
+    if (orderData.status === "ready") {
+      $("trackStatus").textContent = `✅ Order #${watchedNumber}${itemLabel} is READY for pickup!`;
+      document.title = orderData.summary
+        ? `✅ #${watchedNumber} Ready: ${orderData.summary}`
+        : `✅ Order #${watchedNumber} is Ready! — Loco de Nachoz`;
+    } else {
+      $("trackStatus").textContent = `🔥 Preparing Order #${watchedNumber}${itemLabel} — keep this tab open!`;
+      document.title = `🔥 #${watchedNumber} Preparing… — Loco de Nachoz`;
     }
   }
 
@@ -122,20 +155,32 @@
       if (audioCtx.state === "suspended") audioCtx.resume();
     } catch (e) {}
 
+    keepScreenAwake();
+
     if ("Notification" in window && Notification.permission === "default") {
       Notification.requestPermission();
     }
-    showTracking();
     render(latestOrders);
   });
 
   $("gotIt").addEventListener("click", () => { $("alertBanner").style.display = "none"; });
 
-  function badge(num, cls) {
-    const span = document.createElement("span");
-    span.className = `badge ${cls}` + (String(num) === watchedNumber ? " mine" : "");
-    span.textContent = `#${num}`;
-    return span;
+  function badge(num, data, cls) {
+    const card = document.createElement("div");
+    card.className = `badge ${cls}` + (String(num) === watchedNumber ? " mine" : "");
+
+    const numEl = document.createElement("span");
+    numEl.className = "num";
+    numEl.textContent = `#${num}`;
+    card.appendChild(numEl);
+
+    if (data.summary) {
+      const itemsEl = document.createElement("span");
+      itemsEl.className = "items";
+      itemsEl.textContent = data.summary;
+      card.appendChild(itemsEl);
+    }
+    return card;
   }
 
   function render(ordersObj) {
@@ -145,30 +190,52 @@
     prepDiv.replaceChildren();
 
     const entries = Object.entries(ordersObj || {})
-      .filter(([, status]) => Boolean(status))
-      .map(([key, status]) => [key.replace(/^o_/, ""), status])
+      .filter(([, raw]) => Boolean(raw))
+      .map(([key, raw]) => {
+        const data = typeof raw === "string" ? { status: raw, summary: "" } : raw;
+        return [key.replace(/^o_/, ""), data];
+      })
       .sort((a, b) => Number(a[0]) - Number(b[0]));
 
-    for (const [num, status] of entries) {
-      if (status === "ready") {
-        readyDiv.appendChild(badge(num, "ready"));
+    let watchedOrderData = null;
+
+    for (const [num, data] of entries) {
+      if (watchedNumber === String(num)) watchedOrderData = data;
+
+      if (data.status === "ready") {
+        readyDiv.appendChild(badge(num, data, "ready"));
         if (watchedNumber === String(num) && !alreadyAlerted) {
           alreadyAlerted = true;
           localStorage.setItem("lnz-alerted", watchedNumber);
           $("alertNum").textContent = num;
+          $("alertItems").textContent = data.summary || "";
           $("alertBanner").style.display = "flex";
           playChime();
           if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
           if ("Notification" in window && Notification.permission === "granted") {
+            const notifTitle = data.summary
+              ? `Order #${num} Ready: ${data.summary}`
+              : `Order #${num} is Ready!`;
+            const notifBody = data.summary
+              ? `Your ${data.summary} is ready at the Loco de Nachoz booth!`
+              : "Collect your Loco de Nachoz order at the booth.";
             try {
-              new Notification(`Order #${num} is Ready!`, { body: "Collect your Loco de Nachoz order at the booth." });
+              new Notification(notifTitle, { body: notifBody });
             } catch (e) {}
           }
         }
-      } else if (status === "preparing") {
-        prepDiv.appendChild(badge(num, "prep"));
+      } else if (data.status === "preparing") {
+        prepDiv.appendChild(badge(num, data, "prep"));
+        if (watchedNumber === String(num) && alreadyAlerted) {
+          alreadyAlerted = false;
+          localStorage.removeItem("lnz-alerted");
+          $("alertBanner").style.display = "none";
+        }
       }
     }
+
+    showTracking(watchedOrderData);
+
     if (!readyDiv.children.length) readyDiv.innerHTML = '<div class="empty">Nothing yet</div>';
     if (!prepDiv.children.length) prepDiv.innerHTML = '<div class="empty">No orders cooking</div>';
   }
@@ -189,7 +256,7 @@
     render(latestOrders);
   });
 
-  showTracking();
+  showTracking(null);
 </script>
 </body>
 </html>
